@@ -2616,8 +2616,13 @@ public class PKCS12StoreTest
 
     private static MacData createPBMac1MacData(BigInteger iterationCount)
     {
+        return createPBMac1MacData(iterationCount, BigInteger.valueOf(32));
+    }
+
+    private static MacData createPBMac1MacData(BigInteger iterationCount, BigInteger keyLength)
+    {
         PBMAC1Params pbmac1Params = new PBMAC1Params(
-            new AlgorithmIdentifier(PKCSObjectIdentifiers.id_PBKDF2, createPBKDF2Params(iterationCount)),
+            new AlgorithmIdentifier(PKCSObjectIdentifiers.id_PBKDF2, createPBKDF2Params(iterationCount, keyLength)),
             new AlgorithmIdentifier(PKCSObjectIdentifiers.id_hmacWithSHA256, DERNull.INSTANCE));
 
         return createMacData(new AlgorithmIdentifier(PKCSObjectIdentifiers.id_PBMAC1, pbmac1Params), 32, BigInteger.ONE);
@@ -2625,11 +2630,54 @@ public class PKCS12StoreTest
 
     private static ASN1Encodable createPBKDF2Params(BigInteger iterationCount)
     {
+        return createPBKDF2Params(iterationCount, BigInteger.valueOf(32));
+    }
+
+    private static ASN1Encodable createPBKDF2Params(BigInteger iterationCount, BigInteger keyLength)
+    {
         return new DERSequence(new ASN1Encodable[]{
             new DEROctetString(new byte[16]),
             new ASN1Integer(iterationCount),
-            new ASN1Integer(32),
+            new ASN1Integer(keyLength),
             new AlgorithmIdentifier(PKCSObjectIdentifiers.id_hmacWithSHA256, DERNull.INSTANCE)});
+    }
+
+    /*
+     * The PBMAC1 PBKDF2 keyLength arrives in a PFX whose MAC has not been checked yet and sizes
+     * the derivation output; it is also multiplied by 8 before the derivation, which overflows to
+     * a negative bit count (an unchecked NegativeArraySizeException) for a large enough value. It
+     * must be bounded before the MAC key is derived.
+     */
+    private void testPBMac1KeyLengthLimit()
+        throws Exception
+    {
+        BigInteger[] badLengths = new BigInteger[]{
+            BigInteger.valueOf(1025),
+            BigInteger.valueOf(268435456),     // keyLength * 8 overflows to a negative bit count
+            BigInteger.valueOf(Integer.MAX_VALUE),
+            BigInteger.ZERO,
+            BigInteger.valueOf(-1)
+        };
+        String[] expectedMessages = new String[]{
+            "keyLength 1025 greater than 1024",
+            "keyLength 268435456 greater than 1024",
+            "keyLength 2147483647 greater than 1024",
+            "keyLength must be positive",
+            "keyLength must be positive"
+        };
+
+        for (int i = 0; i != badLengths.length; i++)
+        {
+            StringBuffer accepted = new StringBuffer();
+
+            checkIterationCountRejected(accepted, expectedMessages[i], "PBMAC1 keyLength",
+                createIterationCountPfx(createPBMac1MacData(BigInteger.valueOf(1024), badLengths[i]), null));
+
+            if (accepted.length() != 0)
+            {
+                fail("keyLength " + badLengths[i] + " not rejected for:" + accepted);
+            }
+        }
     }
 
     private static AlgorithmIdentifier createPKCS12PbeAlgId(BigInteger iterationCount)
@@ -2915,6 +2963,7 @@ public class PKCS12StoreTest
         testPKCS12StoreFriendlyName();
         testIterationCount();
         testIterationCountDefaultLimit();
+        testPBMac1KeyLengthLimit();
         testPBMac1PBKdf2();
         testPKCS12Store();
         testGOSTStore();

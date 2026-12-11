@@ -1,0 +1,46 @@
+// Seal build settings applied on top of upstream's build.gradle (passed with --init-script):
+// - lint/static-analysis gates (checkstyle, nohttp, errorprone) and jacoco coverage are
+//   switched off; they do not execute the library code.
+// - test tasks print per-test results and a per-task summary (also collected into
+//   build/seal-test-summary.txt so the runner can print every summary at the end).
+// - maxParallelForks is capped for the 2-CPU CI VM (core sets 8 x 1536m heaps).
+allprojects { p ->
+    afterEvaluate {
+        p.tasks.matching { it.name.startsWith('checkstyle') || it.name == 'nohttp' || it.name.startsWith('jacoco') }.configureEach {
+            enabled = false
+        }
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+        p.tasks.withType(Test).configureEach { t ->
+            t.maxParallelForks = Integer.parseInt(System.getenv('SEAL_MAX_FORKS') ?: '2')
+            def jacocoExt = t.extensions.findByName('jacoco')
+            if (jacocoExt != null) {
+                jacocoExt.enabled = false
+            }
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+                showStandardStreams = false
+            }
+            def summaryFile = new File(p.rootProject.projectDir, 'build/seal-test-summary.txt')
+            t.afterTest { desc, result ->
+                if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    summaryFile.parentFile.mkdirs()
+                    summaryFile << "SEAL SKIPPED ${p.path}:${t.name} ${desc.className}.${desc.name}\n"
+                }
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    def line = "SEAL TEST SUMMARY ${p.path}:${t.name}: tests=${result.testCount} passed=${result.successfulTestCount} failed=${result.failedTestCount} skipped=${result.skippedTestCount} result=${result.resultType}"
+                    println line
+                    summaryFile.parentFile.mkdirs()
+                    summaryFile << line + "\n"
+                }
+            }
+        }
+    }
+}

@@ -1,3 +1,33 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+# Tests run on Travis through upstream's Gradle build on JDK 21, as ci/test.sh does
+# (JAVA_HOME=openjdk_21, JAVA_TOOL_OPTIONS from ci/common.sh); the release jar is
+# built on GitHub Actions (.github/workflows/seal-build.yml).
+# The suite is split into legs so each fits Travis's 50-minute job limit.
+install: true
+
+env:
+  global:
+    - JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF8
+  jobs:
+    - SEAL_LEG=core-pqc
+    - SEAL_LEG=core-other
+    - SEAL_LEG=prov
+    - SEAL_LEG=util-pkix-pg
+
+before_install:
+  - mkdir -p "$HOME/seal-tools"
+  - curl -fsSL https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_linux_hotspot_21.0.7_6.tar.gz | tar xz -C "$HOME/seal-tools"
+  - export JAVA_HOME="$HOME/seal-tools/jdk-21.0.7+6"
+  - export PATH="$JAVA_HOME/bin:$PATH"
+  - unset BC_JDK8 BC_JDK11 BC_JDK17 BC_JDK21
+  - java -version
+  # bc-test-data at the release tag (TestResourceFinder walks up from user.dir to find it)
+  - cd "$TRAVIS_BUILD_DIR/.."
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv81 | tar xz && mv bc-test-data-r1rv81 bc-test-data
+  - du -sh bc-test-data
+  - df -h .
+  - cd "$TRAVIS_BUILD_DIR"
+
+script:
+  - bash ci/seal-travis-test.sh "$SEAL_LEG"

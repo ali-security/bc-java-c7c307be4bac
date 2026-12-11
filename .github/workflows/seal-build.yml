@@ -1,0 +1,36 @@
+name: seal-build
+
+# Builds the bcprov-jdk18on release jar the way ci/test.sh builds it: upstream's Gradle
+# wrapper (8.8) on JDK 21, which selects vmrange=jdk18on and compiles the Java 9/11/15/21
+# multi-release layers; bnd 7.0.0 writes the OSGi manifest. Tests run on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Build provider jar
+        run: |
+          unset BC_JDK8 BC_JDK11 BC_JDK17 BC_JDK21
+          java -version
+          ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle :prov:jar
+          ls -l prov/build/libs
+          unzip -l prov/build/libs/bcprov-jdk18on-1.81.jar | tail -n 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bcprov-jdk18on
+          path: prov/build/libs/bcprov-jdk18on-1.81.jar
+          if-no-files-found: error
